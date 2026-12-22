@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tower_http::trace::TraceLayer;
 use via_core_ext::{config::Config, state::AppState};
@@ -60,9 +62,17 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(exporter.start(config.metrics_address.parse().unwrap()));
 
     let listener = tokio::net::TcpListener::bind(&config.app_address).await?;
-    tracing::info!("🚀 Server listening on {}", config.app_address);
+    let server = axum::serve(listener, app);
+    #[cfg(unix)]
+    let server = {
+        let mut terminate = signal(SignalKind::terminate())?;
+        server.with_graceful_shutdown(async move {
+            terminate.recv().await;
+        })
+    };
 
-    axum::serve(listener, app).await?;
+    tracing::info!("🚀 Server listening on {}", config.app_address);
+    server.await?;
 
     shutdown_sender.send_replace(());
 
